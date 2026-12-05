@@ -9,7 +9,7 @@
 [![CI](https://github.com/Kener-Cartagena/iron-and-mind/actions/workflows/ci.yml/badge.svg)](https://github.com/Kener-Cartagena/iron-and-mind/actions/workflows/ci.yml)
 <!-- Badge de Netlify: Site configuration → General → Status badges, y pega aquí el snippet -->
 
-### [▶ Ver demo en vivo](https://TU-SITIO.netlify.app)
+### [▶ Ver demo en vivo](https://frabjous-puppy-ba9a6a.netlify.app)
 
 </div>
 
