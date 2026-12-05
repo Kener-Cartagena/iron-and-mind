@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0B0F17">
+    <title>Iron &amp; Mind — Routine Tracker</title>
+    <link rel="icon" type="image/png" href="assets/logo1.png">
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;1,500;1,600&display=swap" rel="stylesheet">
+    <!-- Estilos propios -->
+    <link rel="stylesheet" href="styles.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        serif: ['Cinzel', 'serif'],
+                    },
+                    colors: {
+                        dark: '#0B0F17',
+                        card: '#161F30',
+                        accent: '#3B82F6',
+                        emerald: '#10B981',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="min-h-screen flex flex-col font-sans pb-12">
+
+    <!-- Pantalla de Bienvenida (4s) -->
+    <div id="splash-screen">
+        <div class="splash-icon-wrap">
+            <div class="splash-ring"></div>
+            <div class="splash-ring delay"></div>
+            <div class="splash-icon">
+                <img src="assets/logo1.png" alt="Logo" class="w-10 h-10 object-contain">
+            </div>
+        </div>
+        <h1 class="splash-title">FORJA &amp; MENTE</h1>
+        <p class="splash-subtitle">Fuerza &amp; Disciplina</p>
+        <div class="splash-bar-track">
+            <div class="splash-bar-fill"></div>
+        </div>
+    </div>
+
+    <!-- Overlay para cerrar el Sidebar al tocar afuera en móvil -->
+    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-50 opacity-0 pointer-events-none transition-opacity duration-300"></div>
+
+    <!-- Sidebar Deslizable -->
+    <aside id="sidebar" inert aria-hidden="true" class="fixed top-0 left-0 h-full w-72 bg-card border-r border-gray-800 z-50 transform -translate-x-full transition-transform duration-300 ease-in-out p-5 flex flex-col justify-between">
+        <div>
+            <div class="flex items-center justify-between pb-4 border-b border-gray-800 mb-6">
+                <div class="flex items-center space-x-2">
+                    <img src="assets/logo1.png" alt="Logo" class="w-6 h-6 object-contain">
+                    <span class="font-serif font-bold text-white tracking-wider">SELECCIONAR</span>
+                </div>
+                <button type="button" onclick="toggleSidebar()" aria-label="Cerrar menú" class="text-gray-400 hover:text-white p-1">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+            </div>
+
+            <p class="text-xs uppercase font-semibold text-gray-500 mb-3 tracking-wider">Rutinas disponibles</p>
+            <div class="space-y-2">
+                <button type="button" onclick="switchUserRoutine('him')" id="btn-routine-him" data-user="him" class="routine-btn">
+                    <span class="flex items-center gap-3">
+                        <i class="fa-solid fa-person text-blue-500"></i>
+                        <span class="block">
+                            <span class="block text-sm font-semibold text-gray-200">Rutina Él</span>
+                            <span class="block text-[10px] text-gray-400">PPL + Torso (5 Días)</span>
+                        </span>
+                    </span>
+                    <i class="fa-solid fa-chevron-right chev"></i>
+                </button>
+
+                <button type="button" onclick="switchUserRoutine('her')" id="btn-routine-her" data-user="her" class="routine-btn">
+                    <span class="flex items-center gap-3">
+                        <i class="fa-solid fa-person-dress text-emerald-400"></i>
+                        <span class="block">
+                            <span class="block text-sm font-semibold text-gray-200">Rutina Ella</span>
+                            <span class="block text-[10px] text-gray-400">Pierna &amp; Espalda (4 Días)</span>
+                        </span>
+                    </span>
+                    <i class="fa-solid fa-chevron-right chev"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="text-xs text-gray-500 border-t border-gray-800 pt-4 text-center">
+            Iron &amp; Mind • Tracker
+        </div>
+    </aside>
+
+    <!-- Header / Banner Épico -->
+    <header class="border-b border-gray-800 bg-card/50 backdrop-blur sticky top-0 z-40">
+        <div class="max-w-5xl mx-auto px-4 py-2.5 sm:py-4 flex flex-col sm:flex-row justify-between items-center gap-2.5 sm:gap-4">
+            <div class="flex items-center justify-between w-full sm:w-auto">
+                <div class="flex items-center space-x-3">
+                    <!-- Botón Hamburguesa -->
+                    <button type="button" onclick="toggleSidebar()" aria-label="Abrir menú" class="p-2 text-gray-300 hover:text-white bg-gray-800/80 rounded-lg border border-gray-700/60 focus:outline-none">
+                        <i class="fa-solid fa-bars text-lg"></i>
+                    </button>
+                    <div class="p-1.5 sm:p-2 bg-blue-600/20 text-blue-500 rounded-lg border border-blue-500/30">
+                        <img src="assets/logo1.png" alt="Logo" class="w-7 h-7 sm:w-6 sm:h-6 object-contain">
+                    </div>
+                    <div>
+                        <h1 class="font-serif text-lg sm:text-xl font-bold tracking-wider text-white">FORJA &amp; MENTE</h1>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Barra de Progreso Global -->
+            <div class="w-full sm:w-64 bg-gray-900 p-2 sm:p-2.5 rounded-xl border border-gray-800">
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-gray-400 font-medium">Progreso Semanal</span>
+                    <span id="progress-percent" class="text-blue-400 font-bold">0%</span>
+                </div>
+                <div class="w-full bg-gray-800 h-1.5 sm:h-2 rounded-full overflow-hidden">
+                    <div id="progress-bar" class="bg-gradient-to-r from-blue-500 to-indigo-500 h-full w-0 transition-all duration-500"></div>
+                </div>
+
+                <div id="bonus-progress-container" class="flex justify-between text-xs mb-1 mt-1.5 sm:mt-2.5">
+                    <span class="text-gray-500 font-medium">Bonus (Día 5)</span>
+                    <span id="bonus-percent" class="font-bold">0%</span>
+                </div>
+                <div id="bonus-bar-container" class="w-full bg-gray-800 h-1.5 rounded-full overflow-hidden">
+                    <div id="bonus-bar" class="bonus-bar-fill h-full w-0 transition-all duration-500"></div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-4 mt-8 flex-1 w-full">
+
+        <!-- Sección Filosófica (Quote Card) — el color sigue a la categoría de la cita -->
+        <section id="quote-card" class="quote-card mb-8 p-6 rounded-2xl bg-gradient-to-r from-card via-gray-900 to-card overflow-hidden">
+            <span class="quote-mark" aria-hidden="true">“</span>
+            <div class="relative z-10">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="quote-eyebrow">
+                        <i class="fa-solid fa-compass"></i> Filosofía Diaria
+                    </span>
+                    <button type="button" id="btn-next-quote" onclick="nextQuote()" class="text-xs text-gray-400 hover:text-white transition flex items-center gap-1.5 bg-gray-800/60 px-2.5 py-1 rounded-md border border-gray-700 active:scale-95">
+                        <i class="fa-solid fa-rotate"></i> Otra cita
+                    </button>
+                </div>
+
+                <div class="quote-category-wrap">
+                    <div class="quote-category-label">
+                        <i class="fa-solid fa-sliders"></i> Reflexiones
+                    </div>
+                    <div id="quote-categories" class="quote-categories" role="group" aria-label="Categorías de filosofía"></div>
+                </div>
+
+                <div id="quote-body" aria-live="polite">
+                    <p id="quote-text" class="quote-text">“Al hombre se le puede arrebatar todo salvo una cosa: la última de las libertades humanas, la elección de su actitud.”</p>
+                    <div class="quote-meta">
+                        <span id="quote-badge" class="quote-badge"><i class="fa-solid fa-dove"></i><span>Libertad</span></span>
+                        <p id="quote-author" class="quote-author">
+                            <span class="quote-author-name">— Viktor Frankl</span>
+                            <span class="quote-author-work">El hombre en busca de sentido</span>
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="mb-6 p-6 rounded-2xl bg-gradient-to-r from-card via-gray-900 to-card border border-gray-800/80 relative overflow-hidden glow-card">
+            <div class="relative z-10">
+                <div class="flex items-center justify-center">
+                    <span id="routine-tagline" class="text-xs uppercase tracking-widest text-blue-400 font-semibold flex items-center gap-2">
+                        <i class="fa-solid fa-compass"></i> PPL + Torso • Fuerza &amp; Disciplina
+                    </span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Navegación por Días -->
+        <div id="tabs-container" role="tablist" aria-label="Días de la rutina" class="flex gap-2 overflow-x-auto pb-4 mb-6 scrollbar-none">
+            <!-- Pestañas generadas dinámicamente -->
+        </div>
+
+        <!-- Contenedor del Día Activo -->
+        <div id="workout-container" class="space-y-4">
+            <!-- Se llena dinámicamente desde JS -->
+        </div>
+
+        <!-- Panel de Estadísticas Rápidas -->
+        <section class="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-card border border-gray-800 rounded-xl p-4 flex items-center space-x-4">
+                <div class="p-3 bg-emerald-500/10 text-emerald-400 rounded-lg">
+                    <i class="fa-solid fa-circle-check text-2xl"></i>
+                </div>
+                <div>
+                    <div id="stat-completed" class="text-2xl font-bold">0</div>
+                    <div class="text-xs text-gray-400">Ejercicios completados</div>
+                </div>
+            </div>
+            <div class="bg-card border border-gray-800 rounded-xl p-4 flex items-center space-x-4">
+                <div class="p-3 bg-blue-500/10 text-blue-400 rounded-lg">
+                    <i class="fa-solid fa-list-check text-2xl"></i>
+                </div>
+                <div>
+                    <div id="stat-total" class="text-2xl font-bold">0</div>
+                    <div class="text-xs text-gray-400">Ejercicios totales</div>
+                </div>
+            </div>
+            <div class="bg-card border border-gray-800 rounded-xl p-4 flex items-center justify-between">
+                <div>
+                    <div class="text-sm font-semibold text-gray-300">¿Reiniciar Semana?</div>
+                    <div class="text-xs text-gray-500">Limpia las casillas guardadas</div>
+                </div>
+                <button type="button" onclick="resetRoutine()" class="px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 text-xs rounded-lg transition">
+                    Reiniciar
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="mt-12 text-center text-xs text-gray-600">
+        <p>Prohibido rendirse • Constancia sobre motivación</p>
+    </footer>
+
+    <!-- Modal de Celebración -->
+    <div id="victory-modal" class="victory-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="victory-heading">
+        <div class="victory-card">
+            <div class="victory-sparkle s1"><i class="fa-solid fa-star"></i></div>
+            <div class="victory-sparkle s2"><i class="fa-solid fa-star"></i></div>
+            <div class="victory-sparkle s3"><i class="fa-solid fa-star"></i></div>
+
+            <div class="victory-badge">
+                <div class="victory-badge-ring"></div>
+                <img src="assets/logo2.png" alt="Logo" class="victory-logo">
+            </div>
+
+            <span class="victory-tag"><i class="fa-solid fa-fire"></i> Punto de Control Alcanzado</span>
+            <h2 id="victory-heading" class="victory-title">¡Semana Superada!</h2>
+
+            <p id="victory-text" class="victory-text">
+                Completaste tu rutina con disciplina. El trabajo duro ya está hecho.
+            </p>
+
+            <button type="button" onclick="closeVictoryModal()" class="victory-btn">
+                Continuar el viaje
+            </button>
+        </div>
+        <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+    </div>
+
+    <!-- Lógica JavaScript -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="script.js"></script>
+    <script src="editor.js"></script>
+    <script src="pr.js"></script>
+</body>
+</html>

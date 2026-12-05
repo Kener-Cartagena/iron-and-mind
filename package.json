@@ -1,0 +1,19 @@
+{
+  "name": "iron-and-mind",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Iron & Mind (Forja & Mente): tracker de rutinas de gimnasio con récords personales, frases filosóficas y sincronización con Google Drive.",
+  "scripts": {
+    "lint:js": "eslint .",
+    "lint:html": "html-validate public/index.html",
+    "lint": "npm run lint:js && npm run lint:html",
+    "start": "npx --yes serve public"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "html-validate": "^11.25.0"
+  }
+}

@@ -1,0 +1,15 @@
+# Dependencias y herramientas
+node_modules/
+.lighthouseci/
+.netlify/
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Entorno
+.env
+.env.*
