@@ -22,11 +22,26 @@
                         sans: ['Inter', 'sans-serif'],
                         serif: ['Cinzel', 'serif'],
                     },
+                    // "blue" = color principal y "emerald" = secundario de la paleta elegida
+                    // (variables --p-* / --s-* de styles.css, que cambia applyPalette en script.js)
                     colors: {
                         dark: '#0B0F17',
                         card: '#161F30',
-                        accent: '#3B82F6',
-                        emerald: '#10B981',
+                        accent: 'rgb(var(--p-500) / <alpha-value>)',
+                        blue: {
+                            200: 'rgb(var(--p-200) / <alpha-value>)',
+                            300: 'rgb(var(--p-300) / <alpha-value>)',
+                            400: 'rgb(var(--p-400) / <alpha-value>)',
+                            500: 'rgb(var(--p-500) / <alpha-value>)',
+                            600: 'rgb(var(--p-600) / <alpha-value>)',
+                        },
+                        emerald: {
+                            DEFAULT: 'rgb(var(--s-500) / <alpha-value>)',
+                            300: 'rgb(var(--s-300) / <alpha-value>)',
+                            400: 'rgb(var(--s-400) / <alpha-value>)',
+                            500: 'rgb(var(--s-500) / <alpha-value>)',
+                            600: 'rgb(var(--s-600) / <alpha-value>)',
+                        },
                     }
                 }
             }
@@ -55,7 +70,7 @@
     <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-50 opacity-0 pointer-events-none transition-opacity duration-300"></div>
 
     <!-- Sidebar Deslizable -->
-    <aside id="sidebar" inert aria-hidden="true" class="fixed top-0 left-0 h-full w-72 bg-card border-r border-gray-800 z-50 transform -translate-x-full transition-transform duration-300 ease-in-out p-5 flex flex-col justify-between">
+    <aside id="sidebar" inert aria-hidden="true" class="fixed top-0 left-0 h-full w-72 bg-card border-r border-gray-800 z-50 transform -translate-x-full transition-transform duration-300 ease-in-out p-5 flex flex-col justify-between overflow-y-auto">
         <div>
             <div class="flex items-center justify-between pb-4 border-b border-gray-800 mb-6">
                 <div class="flex items-center space-x-2">
@@ -67,30 +82,17 @@
                 </button>
             </div>
 
-            <p class="text-xs uppercase font-semibold text-gray-500 mb-3 tracking-wider">Rutinas disponibles</p>
-            <div class="space-y-2">
-                <button type="button" onclick="switchUserRoutine('him')" id="btn-routine-him" data-user="him" class="routine-btn">
-                    <span class="flex items-center gap-3">
-                        <i class="fa-solid fa-person text-blue-500"></i>
-                        <span class="block">
-                            <span class="block text-sm font-semibold text-gray-200">Rutina Él</span>
-                            <span class="block text-[10px] text-gray-400">PPL + Torso (5 Días)</span>
-                        </span>
-                    </span>
-                    <i class="fa-solid fa-chevron-right chev"></i>
-                </button>
-
-                <button type="button" onclick="switchUserRoutine('her')" id="btn-routine-her" data-user="her" class="routine-btn">
-                    <span class="flex items-center gap-3">
-                        <i class="fa-solid fa-person-dress text-emerald-400"></i>
-                        <span class="block">
-                            <span class="block text-sm font-semibold text-gray-200">Rutina Ella</span>
-                            <span class="block text-[10px] text-gray-400">Pierna &amp; Espalda (4 Días)</span>
-                        </span>
-                    </span>
-                    <i class="fa-solid fa-chevron-right chev"></i>
-                </button>
+            <p class="side-label">Perfil</p>
+            <div class="grid grid-cols-2 gap-2 mb-5">
+                <button type="button" onclick="setGender('m')" data-gender="m" class="seg-btn"><i class="fa-solid fa-person"></i> Hombre</button>
+                <button type="button" onclick="setGender('f')" data-gender="f" class="seg-btn"><i class="fa-solid fa-person-dress"></i> Mujer</button>
             </div>
+
+            <p class="side-label">Colores</p>
+            <div id="palette-picker" class="grid grid-cols-3 gap-2 mb-5"></div>
+
+            <p class="side-label flex justify-between">Mis rutinas <span id="routine-count" class="normal-case tracking-normal"></span></p>
+            <div id="routine-list" class="space-y-2"></div>
         </div>
 
         <div class="text-xs text-gray-500 border-t border-gray-800 pt-4 text-center">

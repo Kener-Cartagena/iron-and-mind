@@ -13,14 +13,25 @@
     // ============================= //
     // Datos                          //
     // ============================= //
-    // store = { v, unit: 'kg'|'lb', log: { him: { [exId]: [{ t, d, w(kg), r }] }, her: {...} } }
+    // store = { v, unit: 'kg'|'lb', log: { r1: { [exId]: [{ t, d, w(kg), r }] }, r2: {...} }, work: { r1: {...} } }
     // El peso se guarda SIEMPRE en kg; kg/lb es solo cómo se muestra.
-    const blank = () => ({ v: 1, unit: 'kg', log: { him: {}, her: {} }, work: { him: {}, her: {} } });
+    const blank = () => ({ v: 2, unit: 'kg', log: {}, work: {} });
 
     function readStore() {
         try {
             const d = JSON.parse(localStorage.getItem(PR_KEY));
-            if (d && d.log) { d.unit = d.unit === 'lb' ? 'lb' : 'kg'; d.work = d.work || { him: {}, her: {} }; return d; }
+            if (d && d.log) {
+                d.unit = d.unit === 'lb' ? 'lb' : 'kg';
+                d.work = d.work || {};
+                // Versión vieja (Él / Ella): los PR de "Él" pasan a la rutina 1 y los de "Ella" se borran
+                if (d.log.him || d.log.her || d.work.him || d.work.her) {
+                    d.log = { r1: d.log.him || {} };
+                    d.work = { r1: d.work.him || {} };
+                    d.v = 2;
+                    try { localStorage.setItem(PR_KEY, JSON.stringify(d)); } catch (e) { /* noop */ }
+                }
+                return d;
+            }
         } catch (e) { /* datos corruptos: se empieza limpio */ }
         return blank();
     }
@@ -38,9 +49,9 @@
     // 1RM estimado (Epley). Con 1 rep, el peso ES tu máximo.
     const e1rm = e => e.r <= 1 ? e.w : e.w * (1 + e.r / 30);
 
-    const peek = id => (store.log[currentUser] || {})[id] || [];
+    const peek = id => (store.log[currentRoutine] || {})[id] || [];
     function entriesOf(id) {
-        const user = store.log[currentUser] || (store.log[currentUser] = {});
+        const user = store.log[currentRoutine] || (store.log[currentRoutine] = {});
         return user[id] || (user[id] = []);
     }
     const sorted = id => peek(id).slice().sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t);
@@ -53,9 +64,9 @@
     }
 
     // Peso de trabajo: el peso "normal" con el que haces tus series (solo el actual)
-    const workOf = id => (store.work[currentUser] || {})[id] || null;
+    const workOf = id => (store.work[currentRoutine] || {})[id] || null;
     function setWork(id, kg) {
-        const m = store.work[currentUser] || (store.work[currentUser] = {});
+        const m = store.work[currentRoutine] || (store.work[currentRoutine] = {});
         if (kg > 0) m[id] = { w: Math.round(kg * 1000) / 1000, d: today() };
         else delete m[id];
         writeStore();
@@ -103,7 +114,7 @@
     // Cardio / planchas (tiempo) no llevan PR de peso
     const isPRable = ex => !/\b(min|minutos?|seg)\b/i.test(ex.series || '');
 
-    const findEx = id => routines[currentUser].data[currentTab].exercises.find(e => e.id === id);
+    const findEx = id => routines[currentRoutine].data[currentTab].exercises.find(e => e.id === id);
 
     // ============================= //
     // Etiqueta PR en cada tarjeta    //
@@ -139,7 +150,7 @@
     }
 
     function decorate(index) {
-        const day = routines[currentUser].data[index];
+        const day = routines[currentRoutine].data[index];
         if (!day) return;
         document.querySelectorAll('#workout-container .ex-card').forEach((card, n) => {
             const ex = day.exercises[n];
@@ -520,6 +531,14 @@
     // ============================= //
     const _renderTab = renderTab;
     renderTab = function (i) { _renderTab(i); decorate(i); };
+
+    // Al eliminar o reemplazar una rutina, sus PR se van con ella
+    const _drop = dropRoutineExtras;
+    dropRoutineExtras = function (id) {
+        _drop(id);
+        delete store.log[id]; delete store.work[id];
+        try { localStorage.setItem(PR_KEY, JSON.stringify(store)); } catch (e) { /* noop */ }
+    };
 
     // Los PR viajan en el respaldo (Drive / Exportar / Importar)
     const _snap = snap;

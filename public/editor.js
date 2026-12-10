@@ -6,41 +6,62 @@
 // 1) PEGA AQUÍ tu OAuth Client ID de Google Cloud (tipo "Web application")
 const GOOGLE_CLIENT_ID = '971301964521-87cood5ag26dviarf73u3p38934d2oic.apps.googleusercontent.com';
 
-const DRIVE_FILE = 'iron-mind-data.json', LINK_KEY = 'iron_drive_linked';
+const DRIVE_FILE = 'iron-mind-data.json', DRIVE_BACKUP = 'iron-mind-data.backup.json';
+const LINK_KEY = 'iron_drive_linked', TOK_KEY = 'iron_drive_token', BASE_KEY = 'iron_drive_base';
+const DIRTY_KEY = 'iron_drive_dirty', BACKUP_KEY = 'iron_local_backup', DAYBK_KEY = 'iron_drive_backup_day';
 const BTN = 'text-xs text-gray-400 hover:text-white transition flex items-center gap-1.5 bg-gray-800/60 px-2.5 py-1 rounded-md border border-gray-700 active:scale-95';
 const INPUT = 'mt-1 w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:border-blue-500';
 const $ = id => document.getElementById(id);
 
 // ---------- Persistencia local ----------
 function saveLocal() {
-    try { localStorage.setItem(DATA_KEY, JSON.stringify({ routines, quotes, updatedAt: dataUpdatedAt })); } catch (e) { /* noop */ }
+    try { localStorage.setItem(DATA_KEY, JSON.stringify({ routines, quotes, profile, updatedAt: dataUpdatedAt })); } catch (e) { /* noop */ }
 }
-function persistAll() { dataUpdatedAt = Date.now(); saveLocal(); queueSync(); }
+
+// Cada cambio se guarda en el dispositivo y, si está conectado a Drive, se sube.
+// Todo cambio llega desde un toque, así que si la sesión venció se puede abrir el login ahí mismo.
+let edits = 0;
+function persistAll() {
+    dataUpdatedAt = Date.now(); edits++; saveLocal();
+    if (!linked()) return;
+    localStorage.setItem(DIRTY_KEY, '1');
+    if (tokValid()) queueSync();
+    else if (!authSkipped) reconnect();
+    else { needAuth = true; status('Cambio guardado en este dispositivo · toca el aviso para subirlo a Drive'); }
+}
 
 const _save = saveUserState;  saveUserState = function () { _save(); persistAll(); };
 const _reset = resetRoutine;  resetRoutine = function () { _reset(); persistAll(); };
 
-// Todo lo que se guarda en Drive (rutinas, frases, casillas y celebraciones)
+// Todo lo que se guarda en Drive (perfil, rutinas, frases, casillas y celebraciones)
 function snap() {
     const g = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
     const state = {}, celebrated = {};
-    ['him', 'her'].forEach(u => {
-        state[u] = g('iron_routine_state_' + u) || {};
-        celebrated[u] = localStorage.getItem('iron_week_celebrated_' + u);
+    ROUTINE_IDS.filter(id => routines[id]).forEach(id => {
+        state[id] = g('iron_routine_state_' + id) || {};
+        celebrated[id] = localStorage.getItem('iron_week_celebrated_' + id);
     });
-    return { v: 1, updatedAt: dataUpdatedAt, routines, quotes, state, celebrated };
+    return { v: 2, updatedAt: dataUpdatedAt, profile, routines, quotes, state, celebrated };
 }
 
+// Aplica un respaldo (de Drive o de "Importar"). Los de la versión vieja (Él / Ella) se convierten.
 function applySnap(s) {
-    routines = s.routines || routines;
+    s = migrateData(s);
+    routines = s.routines?.r1 ? s.routines : routines;
     quotes = s.quotes || quotes;
+    profile = s.profile || profile;
     dataUpdatedAt = s.updatedAt || Date.now();
     saveLocal();
-    ['him', 'her'].forEach(u => {
-        localStorage.setItem('iron_routine_state_' + u, JSON.stringify((s.state || {})[u] || {}));
-        const c = (s.celebrated || {})[u];
-        if (c) localStorage.setItem('iron_week_celebrated_' + u, c);
+    ROUTINE_IDS.forEach(id => {
+        const st = (s.state || {})[id], c = (s.celebrated || {})[id];
+        if (routines[id]) localStorage.setItem('iron_routine_state_' + id, JSON.stringify(st || {}));
+        else localStorage.removeItem('iron_routine_state_' + id);
+        if (c) localStorage.setItem('iron_week_celebrated_' + id, c);
+        else localStorage.removeItem('iron_week_celebrated_' + id);
     });
+    if (!routines[currentRoutine]) { currentRoutine = 'r1'; localStorage.setItem('iron_active_routine', 'r1'); }
+    if (profile) $('profile-welcome')?.remove();
+    applyPalette();
     Object.keys(quoteBags).forEach(k => delete quoteBags[k]);
     currentTab = 0;
     loadUserState(); updateSidebarUI(); ensureCats(); renderQuote(false);
@@ -48,16 +69,38 @@ function applySnap(s) {
 }
 
 // ---------- Google Drive (carpeta oculta de la app: cada cuenta tiene su propia versión) ----------
-let tok = null, tokExp = 0, tc = null, pend = null, fileId = null, syncT = null, needAuth = false;
+// Regla de oro: lo que ya está en Drive manda. Este dispositivo solo sube cuando
+//   · la cuenta todavía no tiene nada en Drive (primera vez), o
+//   · ya trajo lo de Drive antes y desde entonces solo cambió aquí.
+// Un dispositivo nuevo, o que viene de otra cuenta, SIEMPRE trae lo de Drive (nunca sube la rutina por defecto).
+const readJSON = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const linked = () => !!localStorage.getItem(LINK_KEY);
+const todayStr = () => new Date().toISOString().slice(0, 10);
+
+// El token de Google dura 1 h. Se guarda en el dispositivo para que, si el navegador recarga
+// la página al volver de otra app, siga conectado sin pedir nada hasta que venza.
+let tok = null, tokExp = 0, acct = null;
+const savedTok = readJSON(TOK_KEY);
+if (savedTok && savedTok.exp > Date.now()) ({ tok, exp: tokExp, acct = null } = savedTok);
+const tokValid = () => !!tok && Date.now() < tokExp;
+const keepTok = () => localStorage.setItem(TOK_KEY, JSON.stringify({ tok, exp: tokExp, acct }));
+const dropTok = () => { tok = null; tokExp = 0; acct = null; localStorage.removeItem(TOK_KEY); };
+
+let tc = null, pend = null, syncT = null, syncing = null, again = false;
+let needAuth = false;     // la sesión venció: el próximo toque reconecta
+let authSkipped = false;  // cerraste el login (p. ej. sin internet): ya no se insiste hasta que toques el aviso
+
 const status = t => {
-    const e = $('drive-status'); if (e) e.textContent = t;
-    // Aviso visible en cualquier pantalla cuando la sesión de Drive venció
+    const e = $('drive-status');
+    if (e) e.textContent = acct?.email && linked() ? `${t} · ${acct.email}` : t;
+    $('drive-switch')?.classList.toggle('hidden', !linked());
+    // Aviso visible en cualquier pantalla cuando hace falta reconectar
     if (!needAuth) { $('drive-banner')?.remove(); return; }
     if ($('drive-banner')) return;
     const b = document.createElement('button');
     b.id = 'drive-banner'; b.type = 'button';
     b.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-card border border-blue-500/40 text-xs text-blue-200 shadow-xl max-w-[calc(100vw-2rem)]';
-    b.innerHTML = '<i class="fa-brands fa-google-drive"></i><span>Drive desconectado · toca aquí para reconectar</span>';
+    b.innerHTML = '<i class="fa-brands fa-google-drive"></i><span>Sesión de Drive vencida · toca para reconectar</span>';
     document.body.appendChild(b);
 };
 const hasId = () => !GOOGLE_CLIENT_ID.startsWith('PEGA_');
@@ -65,77 +108,219 @@ const hasId = () => !GOOGLE_CLIENT_ID.startsWith('PEGA_');
 function initGsi() {
     if (tc || !hasId()) return;
     if (!window.google?.accounts?.oauth2) { setTimeout(initGsi, 400); return; }
+    const settle = (ok, v) => { const p = pend; pend = null; if (p) (ok ? p.res : p.rej)(v); };
     tc = google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: 'https://www.googleapis.com/auth/drive.appdata',
         callback: r => {
-            if (r.error) { pend?.rej(new Error(r.error)); return; }
+            if (r.error) { settle(false, new Error(r.error)); return; }
             tok = r.access_token; tokExp = Date.now() + (r.expires_in - 60) * 1000;
-            localStorage.setItem(LINK_KEY, '1'); pend?.res(tok);
+            acct = null;  // se vuelve a comprobar qué cuenta es (pudo cambiar)
+            keepTok(); settle(true, tok);
         },
-        error_callback: e => pend?.rej(new Error(e.type))
+        error_callback: e => settle(false, new Error(e.type))
     });
-    if (localStorage.getItem(LINK_KEY)) driveSync(true);
+    if (!linked()) return;
+    if (tokValid()) driveSync();
+    else { needAuth = true; status('Sesión de Drive vencida — toca la pantalla para reconectar'); }
 }
 
-const getToken = () => new Promise((res, rej) => {
-    if (tok && Date.now() < tokExp) return res(tok);
-    if (!tc) return rej(new Error('gsi'));
-    pend = { res, rej };
-    tc.requestAccessToken({ prompt: localStorage.getItem(LINK_KEY) ? '' : 'consent' });
-});
+// Abre el login de Google. Solo se llama desde un toque (si no, el navegador bloquea la ventana).
+// choose=true: deja elegir otra cuenta.
+function getToken(choose) {
+    if (!choose && tokValid()) return Promise.resolve(tok);
+    if (!tc) return Promise.reject(new Error('gsi'));
+    if (pend) return pend.p;
+    let res, rej;
+    const p = new Promise((a, b) => { res = a; rej = b; });
+    pend = { p, res, rej };
+    setTimeout(() => { if (pend?.p === p) { pend = null; rej(new Error('timeout')); } }, 120000);
+    const hint = readJSON(BASE_KEY)?.email;
+    const o = choose ? { prompt: 'select_account' } : { prompt: linked() ? '' : 'consent' };
+    if (!choose && hint) o.login_hint = hint;  // reconecta sin volver a elegir cuenta
+    tc.requestAccessToken(o);
+    return p;
+}
+
+function reconnect(choose) {
+    needAuth = false;
+    status('Conectando con Google…');
+    getToken(choose).then(() => { authSkipped = false; return driveSync(); }, e => {
+        if (e.message === 'gsi') { needAuth = linked(); status('Cargando Google… vuelve a tocar en un momento'); return; }
+        authSkipped = true;
+        needAuth = linked();
+        status(linked() ? 'No se conectó — tus cambios quedan en este dispositivo hasta reconectar'
+            : 'Drive desconectado — toca “Sincronizar”');
+    });
+}
 
 async function api(path, opt = {}) {
     const r = await fetch('https://www.googleapis.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + tok, ...(opt.headers || {}) } });
-    if (!r.ok) throw new Error(r.status);
+    if (r.status === 401) { dropTok(); throw new Error('auth'); }
+    if (!r.ok) throw new Error('http ' + r.status);
     return r.json();
 }
 
-async function upload() {
-    if (!dataUpdatedAt) { dataUpdatedAt = Date.now(); saveLocal(); }
-    const body = JSON.stringify(snap());
-    if (fileId) {
-        await api(`/upload/drive/v3/files/${fileId}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
-        return;
-    }
+async function account() {
+    if (acct) return acct;
+    const u = (await api('/drive/v3/about?fields=user(emailAddress,permissionId)')).user;
+    acct = { id: u.permissionId, email: u.emailAddress };
+    keepTok();
+    return acct;
+}
+
+async function findFile(name) {
+    const q = encodeURIComponent(`name='${name}'`);
+    const r = await api(`/drive/v3/files?spaces=appDataFolder&q=${q}&orderBy=modifiedTime%20desc&fields=files(id,version)`);
+    return r.files[0] || null;
+}
+
+async function writeFile(name, id, data) {
+    const body = JSON.stringify(data), json = { 'Content-Type': 'application/json' };
+    if (id) return api(`/upload/drive/v3/files/${id}?uploadType=media&fields=id,version`, { method: 'PATCH', headers: json, body });
     const b = 'iron' + Date.now();
-    const mp = `--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ name: DRIVE_FILE, parents: ['appDataFolder'] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
-    fileId = (await api('/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: mp })).id;
+    const mp = `--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ name, parents: ['appDataFolder'] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+    return api('/upload/drive/v3/files?uploadType=multipart&fields=id,version', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: mp });
 }
 
-// pull=true: si lo de Drive es más reciente, lo trae; si no (o no existe), sube lo local
-async function driveSync(pull) {
-    try {
-        await getToken();
-        status('Sincronizando…');
-        const q = encodeURIComponent(`name='${DRIVE_FILE}'`);
-        const r = await api(`/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`);
-        fileId = r.files[0]?.id || null;
-        if (pull && fileId) {
-            const remote = await api(`/drive/v3/files/${fileId}?alt=media`);
-            if ((remote.updatedAt || 0) > dataUpdatedAt) { applySnap(remote); status('Sincronizado con Drive ✓'); return; }
-        }
-        await upload();
-        status('Guardado en Drive ✓');
-    } catch (e) {
-        // El token de Google dura 1 h y renovarlo abre un popup que el navegador solo permite tras un toque.
-        needAuth = !!localStorage.getItem(LINK_KEY);
-        status(needAuth ? 'Sesión de Drive vencida — toca cualquier parte para reconectar' : 'Drive desconectado — toca “Sincronizar”');
+// Qué versión de Drive vio este dispositivo por última vez, y con qué cuenta
+const setBase = (me, ver, rev) => localStorage.setItem(BASE_KEY, JSON.stringify({ acct: me.id, email: me.email, ver, rev }));
+
+// Copia de lo que hay en Drive antes de sobrescribirlo (una vez al día, o siempre que se elige lo local en un conflicto)
+async function backupDrive(meta, remote, force) {
+    if (!force && localStorage.getItem(DAYBK_KEY) === todayStr()) return;
+    const data = remote || await api(`/drive/v3/files/${meta.id}?alt=media`);
+    await writeFile(DRIVE_BACKUP, (await findFile(DRIVE_BACKUP))?.id, data);
+    localStorage.setItem(DAYBK_KEY, todayStr());
+}
+
+async function push(me, meta, remote) {
+    const seq = edits;
+    if (!dataUpdatedAt) { dataUpdatedAt = Date.now(); saveLocal(); }
+    if (meta) await backupDrive(meta, remote);
+    const rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const f = await writeFile(DRIVE_FILE, meta?.id, { ...snap(), rev });
+    setBase(me, f.version, rev);
+    if (seq === edits) localStorage.removeItem(DIRTY_KEY);  // si cambiaste algo mientras subía, queda pendiente
+}
+
+function pull(me, meta, remote, keepCopy) {
+    // Antes de reemplazar lo de este dispositivo, se guarda una copia (Exportar copia anterior)
+    if (keepCopy) localStorage.setItem(BACKUP_KEY, JSON.stringify(snap()));
+    applySnap(remote);
+    localStorage.removeItem(DIRTY_KEY);
+    setBase(me, meta.version, remote.rev || null);
+    $('bk-btn')?.classList.remove('hidden');
+}
+
+// Pregunta qué conservar cuando cambiaron Drive (desde otro dispositivo) y este dispositivo a la vez
+function askConflict() {
+    return new Promise(res => {
+        const m = document.createElement('div');
+        m.className = 'fixed inset-0 z-[80] bg-black/70 flex items-center justify-center p-4';
+        m.innerHTML = `
+            <div class="bg-card border border-gray-700 rounded-2xl p-5 w-full max-w-md space-y-3">
+                <h3 class="font-serif text-white text-lg">Cambios en dos lugares</h3>
+                <p class="text-sm text-gray-300">Drive tiene cambios hechos desde otro dispositivo, y aquí también cambiaste cosas sin subirlas. ¿Cuál quieres conservar?</p>
+                <p class="text-xs text-gray-500">Lo que no elijas se guarda como copia de respaldo, no se pierde.</p>
+                <div class="flex flex-col gap-2 pt-1">
+                    <button type="button" data-c="drive" class="px-4 py-2.5 text-sm rounded-lg bg-blue-600 text-white font-semibold">Usar lo de Drive</button>
+                    <button type="button" data-c="local" class="px-4 py-2.5 text-sm rounded-lg bg-gray-800 text-gray-200 border border-gray-700">Usar lo de este dispositivo</button>
+                </div>
+            </div>`;
+        m.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { m.remove(); res(b.dataset.c); });
+        document.body.appendChild(m);
+    });
+}
+
+async function doSync() {
+    if (!tokValid()) throw new Error('auth');
+    status('Sincronizando…');
+    const seq = edits;
+    const me = await account();
+    const meta = await findFile(DRIVE_FILE);
+    const base = readJSON(BASE_KEY);
+    const same = base?.acct === me.id;
+    const dirty = !!localStorage.getItem(DIRTY_KEY);
+    localStorage.setItem(LINK_KEY, '1');
+
+    // 1) Esta cuenta no tiene nada en Drive: primera vez, se sube lo de este dispositivo
+    if (!meta) { await push(me, null); return 'Guardado en Drive ✓'; }
+
+    // 2) Drive sigue igual que la última vez que este dispositivo lo vio
+    if (same && meta.version === base.ver) {
+        if (dirty) { await push(me, meta); return 'Guardado en Drive ✓'; }
+        return 'Sincronizado con Drive ✓';
     }
+
+    const remote = await api(`/drive/v3/files/${meta.id}?alt=media`);
+    if (same && remote.rev && remote.rev === base.rev) {  // mismo contenido
+        if (dirty) { await push(me, meta, remote); return 'Guardado en Drive ✓'; }
+        setBase(me, meta.version, remote.rev);
+        return 'Sincronizado con Drive ✓';
+    }
+
+    // 3) Dispositivo nuevo o que viene de otra cuenta: manda Drive, sin preguntar
+    if (!same) { pull(me, meta, remote, true); return 'Datos traídos de Drive ✓'; }
+
+    // 4) Drive cambió desde otro dispositivo
+    if (dirty || seq !== edits) {
+        if (await askConflict() === 'local') {
+            await backupDrive(meta, remote, true);
+            await push(me, meta, remote);
+            return 'Guardado en Drive ✓ (lo anterior quedó como copia)';
+        }
+        pull(me, meta, remote, true);
+        return 'Datos traídos de Drive ✓';
+    }
+    pull(me, meta, remote, false);
+    return 'Actualizado desde Drive ✓';
 }
 
-// Reconexión con un toque: si la sesión venció, el siguiente clic renueva el token y sincroniza
+// Nunca dos sincronizaciones a la vez: si llega otra, se repite al terminar
+function driveSync() {
+    if (syncing) { again = true; return syncing; }
+    syncing = doSync()
+        .then(msg => { needAuth = false; status(msg); })
+        .catch(e => {
+            if (e.message === 'auth' || !tokValid()) {
+                needAuth = linked();
+                status(needAuth ? 'Sesión de Drive vencida — toca la pantalla para reconectar' : 'Drive desconectado — toca “Sincronizar”');
+            } else if (!navigator.onLine || e instanceof TypeError) {
+                status('Sin internet — tus cambios se subirán al volver la conexión');
+            } else {
+                status('No se pudo sincronizar con Drive — se reintentará');
+            }
+        })
+        .finally(() => { syncing = null; if (again) { again = false; driveSync(); } });
+    return syncing;
+}
+
+// Sesión vencida: el siguiente toque (en cualquier parte) reconecta y trae lo último de Drive
+// antes de dejarte cambiar nada, para no editar sobre datos viejos.
 document.addEventListener('click', e => {
-    if (!needAuth || e.target.closest('#drive-btn')) return;
-    needAuth = false;
-    driveSync(true);
+    if (!needAuth || e.target.closest('#drive-btn, #drive-switch')) return;
+    if (authSkipped && !e.target.closest('#drive-banner')) return;  // sin internet: puedes seguir usando la app
+    e.preventDefault(); e.stopPropagation();
+    reconnect();
 }, true);
 
+// Al volver a la app (sin recarga): trae cambios de otros dispositivos o pide reconectar con el próximo toque
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !linked() || !tc) return;
+    if (tokValid()) driveSync();
+    else if (!needAuth) { needAuth = true; status('Sesión de Drive vencida — toca la pantalla para reconectar'); }
+});
+window.addEventListener('online', () => {
+    authSkipped = false;  // volvió internet: el próximo cambio o toque ya puede reconectar
+    if (linked() && tokValid()) driveSync();
+});
+
 function queueSync() {
-    if (!localStorage.getItem(LINK_KEY)) return;
+    if (!linked()) return;
     status('Guardando…');
     clearTimeout(syncT);
-    syncT = setTimeout(() => driveSync(false), 1500);
+    syncT = setTimeout(driveSync, 1500);
 }
 
 // ---------- Formulario modal genérico ----------
@@ -188,7 +373,7 @@ const exFields = (e = {}) => [
 ];
 
 function addExercise() {
-    const d = routines[currentUser].data[currentTab];
+    const d = routines[currentRoutine].data[currentTab];
     openForm('Agregar ejercicio', exFields(), v => {
         d.exercises.push({ id: 'ex_' + Date.now().toString(36), ...v });
         persistAll(); refresh();
@@ -196,7 +381,7 @@ function addExercise() {
 }
 
 function editExercise(i) {
-    const d = routines[currentUser].data[currentTab], e = d.exercises[i];
+    const d = routines[currentRoutine].data[currentTab], e = d.exercises[i];
     openForm('Editar ejercicio', exFields(e),
         v => { Object.assign(e, v); persistAll(); refresh(); },
         () => {
@@ -220,7 +405,7 @@ const dayFields = d => [
 const cleanDay = v => { v.icon = v.icon.trim(); if (!v.icon) delete v.icon; return v; };
 
 function addDay() {
-    const days = routines[currentUser].data;
+    const days = routines[currentRoutine].data;
     openForm('Nuevo día', dayFields({ day: 'Día ' + (days.length + 1) }), v => {
         days.push({ icon: 'fa-dumbbell', ...cleanDay(v), exercises: [] });
         currentTab = days.length - 1;
@@ -230,7 +415,7 @@ function addDay() {
 
 // Mueve el día activo a la izquierda (-1) o derecha (+1)
 function moveDay(dir) {
-    const days = routines[currentUser].data, j = currentTab + dir;
+    const days = routines[currentRoutine].data, j = currentTab + dir;
     if (j < 0 || j >= days.length) return;
     [days[currentTab], days[j]] = [days[j], days[currentTab]];
     persistAll();
@@ -239,14 +424,14 @@ function moveDay(dir) {
 
 // Mueve un ejercicio del día activo arriba (-1) o abajo (+1)
 function moveExercise(i, dir) {
-    const ex = routines[currentUser].data[currentTab].exercises, j = i + dir;
+    const ex = routines[currentRoutine].data[currentTab].exercises, j = i + dir;
     if (j < 0 || j >= ex.length) return;
     [ex[i], ex[j]] = [ex[j], ex[i]];
     persistAll(); refresh();
 }
 
 function editDay() {
-    const days = routines[currentUser].data, d = days[currentTab];
+    const days = routines[currentRoutine].data, d = days[currentTab];
     openForm('Editar día', dayFields(d),
         v => { Object.assign(d, cleanDay(v)); persistAll(); refresh(); },
         days.length > 1 ? () => {
@@ -272,7 +457,7 @@ renderTab = function (i) {
                 ${arrow(n, 1, 'fa-chevron-down', n < cards.length - 1)}
             </div>`);
     });
-    const total = routines[currentUser].data.length;
+    const total = routines[currentRoutine].data.length;
     $('workout-container').insertAdjacentHTML('beforeend', `
         <div class="flex gap-2 pt-2">
             <button type="button" onclick="addExercise()" class="${BTN} flex-1 justify-center py-2.5"><i class="fa-solid fa-plus"></i> Agregar ejercicio</button>
@@ -286,7 +471,7 @@ const _tabs = renderTabsNavigation;
 renderTabsNavigation = function () {
     _tabs();
     // Días con emoji: cambia el <i> de FontAwesome por el emoji
-    const days = routines[currentUser].data;
+    const days = routines[currentRoutine].data;
     document.querySelectorAll('#tabs-container .tab-btn').forEach((b, n) => {
         const ic = days[n]?.icon, el = b.querySelector('.tab-icon');
         if (!el || !ic || isFa(ic)) return;
@@ -298,16 +483,107 @@ renderTabsNavigation = function () {
     $('tabs-container').insertAdjacentHTML('beforeend', `<button type="button" onclick="addDay()" class="tab-btn shrink-0" aria-label="Agregar día"><i class="fa-solid fa-plus"></i></button>`);
 };
 
-const _sidebarUI = updateSidebarUI;
-updateSidebarUI = function () {
-    _sidebarUI();
-    ['him', 'her'].forEach(u => {
-        const days = routines[u].data;
-        const n = days.reduce((a, d) => a + d.exercises.length, 0);
-        const sub = document.querySelector(`#btn-routine-${u} .text-gray-400`);
-        if (sub) sub.textContent = `${days.length} días · ${n} ejercicios`;
-    });
+// ---------- Perfil (Hombre / Mujer + paleta) y rutinas (máximo 2) ----------
+const sameAs = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const clearRoutineState = id => {
+    localStorage.removeItem('iron_routine_state_' + id);
+    localStorage.removeItem('iron_week_celebrated_' + id);
 };
+function showRoutine(id) {
+    currentRoutine = id;
+    localStorage.setItem('iron_active_routine', id);
+    currentTab = 0;
+    loadUserState(); updateSidebarUI(); renderTabsNavigation(); renderTab(0); updateProgress();
+}
+// pr.js la amplía para borrar los PR de una rutina eliminada
+function dropRoutineExtras() { /* noop */ }
+
+// Elegir perfil pone su paleta por defecto. Si la rutina 1 sigue siendo la de fábrica
+// sin tocar, se cambia por la del nuevo perfil; si ya la editaste, se respeta.
+function setGender(g) {
+    if (profile && profile.gender === g) return;
+    const old = profile?.gender || 'm';
+    profile = { gender: g, palette: GENDER_PALETTE[g] };
+    if (g !== old && sameAs(routines.r1, ROUTINE_TEMPLATES[old])) {
+        routines.r1 = newRoutine(g);
+        clearRoutineState('r1'); dropRoutineExtras('r1');
+    }
+    applyPalette(); persistAll();
+    showRoutine(currentRoutine);
+}
+
+function setPalette(k) {
+    if (!PALETTES[k]) return;
+    profile = { gender: profile?.gender || 'm', palette: k };
+    applyPalette(); persistAll(); updateSidebarUI();
+}
+
+// Ventana con opciones grandes (crear rutina, bienvenida)
+function openChoice(title, text, opts, onPick, closable = true) {
+    const m = document.createElement('div');
+    m.className = 'fixed inset-0 z-[90] bg-black/80 flex items-center justify-center p-4';
+    m.innerHTML = `
+        <div class="bg-card border border-gray-700 rounded-2xl p-5 w-full max-w-sm space-y-3">
+            <h3 class="font-serif text-white text-lg">${title}</h3>
+            <p class="text-sm text-gray-300">${text}</p>
+            <div class="flex flex-col gap-2 pt-1">
+                ${opts.map(o => `<button type="button" data-k="${o.k}" class="${BTN} justify-start text-sm py-2.5 px-3"><i class="fa-solid ${o.icon} w-4"></i> ${escapeHTML(o.label)}</button>`).join('')}
+            </div>
+            ${closable ? `<div class="flex justify-end"><button type="button" data-cancel class="px-3 py-2 text-xs rounded-lg bg-gray-800 text-gray-300 border border-gray-700">Cancelar</button></div>` : ''}
+        </div>`;
+    document.body.appendChild(m);
+    m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { m.remove(); onPick(b.dataset.k); });
+    if (closable) {
+        m.querySelector('[data-cancel]').onclick = () => m.remove();
+        m.addEventListener('mousedown', e => { if (e.target === m) m.remove(); });
+    }
+    return m;
+}
+
+function addRoutine() {
+    if (routines.r2) return;
+    const g = profile?.gender || 'm', other = g === 'm' ? 'f' : 'm';
+    openChoice('Crear segunda rutina', '¿Con qué quieres empezar? Luego la puedes editar como quieras.', [
+        { k: 'copy', icon: 'fa-copy', label: `Copia de «${routines.r1.name}»` },
+        { k: g, icon: 'fa-star', label: `Plantilla: ${ROUTINE_TEMPLATES[g].name}` },
+        { k: other, icon: 'fa-star', label: `Plantilla: ${ROUTINE_TEMPLATES[other].name}` },
+        { k: 'empty', icon: 'fa-file', label: 'Vacía (la armas tú)' },
+    ], k => {
+        let r;
+        if (k === 'copy') { r = structuredClone(routines.r1); r.name = 'Copia de ' + r.name; }
+        else if (k === 'empty') r = { name: 'Rutina 2', data: [{ day: 'Día 1', icon: 'fa-dumbbell', title: 'Día 1', focus: '', exercises: [] }] };
+        else r = newRoutine(k);
+        routines.r2 = r;
+        clearRoutineState('r2'); dropRoutineExtras('r2');
+        persistAll();
+        showRoutine('r2');
+        toggleSidebar();
+    });
+}
+
+// Renombrar (y, para la segunda, eliminar) una rutina
+function editRoutine(id) {
+    const r = routines[id];
+    openForm('Editar rutina', [{ k: 'name', label: 'Nombre de la rutina', v: r.name }],
+        v => { r.name = v.name.trim() || r.name; persistAll(); updateSidebarUI(); },
+        id === 'r1' ? null : () => {
+            if (!confirm(`¿Eliminar la rutina «${r.name}»? También se borran sus casillas y sus PR.`)) return;
+            delete routines[id];
+            clearRoutineState(id); dropRoutineExtras(id);
+            persistAll();
+            showRoutine(currentRoutine === id ? 'r1' : currentRoutine);
+        });
+}
+
+// Primera vez en este dispositivo: elegir perfil (pone la rutina y los colores de ese perfil)
+function showWelcome() {
+    const m = openChoice('Elige tu perfil',
+        'Empiezas con la rutina y los colores de tu perfil. Puedes cambiar ambos cuando quieras desde el menú ☰.', [
+            { k: 'm', icon: 'fa-person', label: 'Hombre' },
+            { k: 'f', icon: 'fa-person-dress', label: 'Mujer' },
+        ], g => setGender(g), false);
+    m.id = 'profile-welcome';
+}
 
 // ---------- Frases ----------
 const PAL = ['#22D3EE', '#FB7185', '#A3E635', '#E879F9', '#FACC15', '#2DD4BF'];
@@ -358,6 +634,7 @@ function editQuote(add) {
 window.addEventListener('DOMContentLoaded', () => {
     ensureCats();
     updateSidebarUI();
+    if (!profile) showWelcome();
 
     const next = $('btn-next-quote');
     const wrap = document.createElement('div');
@@ -372,23 +649,30 @@ window.addEventListener('DOMContentLoaded', () => {
     foot.insertAdjacentHTML('afterbegin', `
         <div class="space-y-2 mb-4">
             <button id="drive-btn" type="button" class="w-full py-2 rounded-lg bg-blue-600/20 text-blue-300 border border-blue-500/30 text-xs font-semibold"><i class="fa-brands fa-google-drive"></i> Google Drive: sincronizar</button>
-            <div id="drive-status" class="text-[10px] text-gray-500">${localStorage.getItem(LINK_KEY) ? 'Reconectando…' : 'Guardado solo en este dispositivo'}</div>
+            <div id="drive-status" class="text-[10px] text-gray-500 break-all">${linked() ? 'Conectando…' : 'Guardado solo en este dispositivo'}</div>
+            <button id="drive-switch" type="button" class="${linked() ? '' : 'hidden '}text-[10px] text-blue-300/80 underline">Cambiar de cuenta de Google</button>
             <div class="flex gap-2">
                 <button id="exp-btn" type="button" class="${BTN} flex-1 justify-center">Exportar</button>
                 <button id="imp-btn" type="button" class="${BTN} flex-1 justify-center">Importar</button>
             </div>
+            <button id="bk-btn" type="button" class="${localStorage.getItem(BACKUP_KEY) ? '' : 'hidden '}text-[10px] text-gray-500 underline">Descargar copia anterior de este dispositivo</button>
         </div>`);
 
     $('drive-btn').onclick = () => {
         if (!hasId()) { alert('Falta pegar tu GOOGLE_CLIENT_ID al inicio de editor.js.'); return; }
-        initGsi(); driveSync(true);
+        initGsi(); reconnect();
     };
-    $('exp-btn').onclick = () => {
+    // Otra cuenta: si ya tiene datos en Drive se traen; si está vacía, se sube lo de aquí
+    $('drive-switch').onclick = () => { initGsi(); reconnect(true); };
+    const download = (data, name) => {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(snap(), null, 2)], { type: 'application/json' }));
-        a.download = 'iron-mind-backup.json';
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        a.download = name;
         a.click();
     };
+    $('exp-btn').onclick = () => download(snap(), 'iron-mind-backup.json');
+    // Lo que había en este dispositivo antes de traer lo de Drive (se recupera con "Importar")
+    $('bk-btn').onclick = () => download(readJSON(BACKUP_KEY), 'iron-mind-copia-anterior.json');
     $('imp-btn').onclick = () => {
         const i = document.createElement('input');
         i.type = 'file'; i.accept = '.json';

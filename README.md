@@ -17,16 +17,18 @@
 
 ## ¿Qué es?
 
-Una web app pensada para entrenar en pareja: cada perfil (**Él** y **Ella**) tiene su propia rutina semanal, su progreso y sus récords. Funciona sin backend: los datos viven en el navegador y, si quieres, se sincronizan con tu Google Drive para usarlos en varios dispositivos.
+Una web app para llevar tu rutina semanal, tu progreso y tus récords. Al empezar eliges tu perfil (**Hombre** o **Mujer**) y la app arranca con la rutina y los colores de ese perfil. Funciona sin backend: los datos viven en el navegador y, si quieres, se sincronizan con tu Google Drive para usarlos en varios dispositivos.
 
 ## Funcionalidades
 
-- **Dos perfiles con rutinas independientes**: PPL + Torso (5 días) y Pierna & Espalda (4 días).
+- **Perfil Hombre / Mujer**: cada uno empieza con su rutina de fábrica (PPL + Torso, 5 días; o Glúteo, Pierna & Espalda, 4 días).
+- **3 paletas de colores** (Océano, Rosa, Fuego) que cualquiera puede elegir; cada perfil trae la suya por defecto.
+- **Hasta dos rutinas** con progreso y PR independientes: la segunda puede empezar como copia, desde una plantilla o vacía.
 - **Progreso semanal** con barra principal, barra de día bonus y contador por día.
 - **Editor integrado**: añade, edita y reordena días, ejercicios y frases sin tocar código.
 - **Récords personales (PR)** por ejercicio, con historial, peso de trabajo y cambio entre kg y lb.
 - **Filosofía diaria**: más de 70 frases en 8 categorías (Disciplina, Propósito, Carácter, Dolor...), sin repetirse hasta agotar la categoría (bolsa barajada con Fisher–Yates).
-- **Sincronización con Google Drive** (OAuth 2.0, scope `drive.appdata`): los datos se guardan en la carpeta oculta de la app, en la cuenta de cada usuario.
+- **Sincronización con Google Drive** (OAuth 2.0, scope `drive.appdata`): los datos se guardan en la carpeta oculta de la app, en la cuenta de cada usuario. Lo que ya está en Drive manda: un dispositivo nuevo siempre trae lo de Drive en lugar de subir su rutina por defecto, y la sesión (1 h) sobrevive a recargas de la página.
 - **Exportar e importar** los datos en JSON.
 - **Celebración al completar la semana**: modal con confeti animado en `<canvas>` (respeta `prefers-reduced-motion`).
 - **Responsive / mobile-first**, con atributos ARIA en pestañas, diálogos y zonas dinámicas.

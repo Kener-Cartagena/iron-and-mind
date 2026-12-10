@@ -114,10 +114,10 @@ const defaultQuotes = [
     { text: "El hombre que puede alejarse de lo que desea por el bien de lo que debe llegar a ser, es un hombre que nadie puede poseer.", author: "Epicteto", cat: "Disciplina" }
 ];
 
-// Definition de Rutinas
-const defaultRoutines = {
-    him: {
-        tagline: '<i class="fa-solid fa-compass"></i> PPL + Torso • Fuerza & Disciplina',
+// Rutinas de fábrica: la del perfil Hombre (m) y la del perfil Mujer (f)
+const ROUTINE_TEMPLATES = {
+    m: {
+        name: "PPL + Torso",
         data: [
             {
                 day: "Día 1: Push",
@@ -407,8 +407,8 @@ const defaultRoutines = {
             }
         ]
     },
-    her: {
-        tagline: '<i class="fa-solid fa-gem"></i> Enfocada en Glúteos, Pierna & Espalda • Estética & Fuerza',
+    f: {
+        name: "Glúteo, Pierna & Espalda",
         data: [
             {
                 day: "Día 1: Pierna & Cuádriceps",
@@ -467,30 +467,91 @@ const defaultRoutines = {
 };
 
 
-// Datos editables (se cargan de localStorage; editor.js los guarda y sincroniza con Drive)
+// ============================= //
+// Perfil: Hombre / Mujer + paleta //
+// ============================= //
+// Cada paleta: color principal (p) y secundario (s), en "R G B" (ver :root en styles.css)
+const PALETTES = {
+    ocean: { name: 'Océano', p: ['191 219 254', '147 197 253', '96 165 250', '59 130 246', '37 99 235'], s: ['110 231 183', '52 211 153', '16 185 129', '5 150 105'] },
+    rose:  { name: 'Rosa',   p: ['251 207 232', '249 168 212', '244 114 182', '236 72 153', '219 39 119'], s: ['196 181 253', '167 139 250', '139 92 246', '124 58 237'] },
+    fire:  { name: 'Fuego',  p: ['254 215 170', '253 186 116', '251 146 60', '249 115 22', '234 88 12'], s: ['253 230 138', '252 211 77', '251 191 36', '217 119 6'] },
+};
+const GENDER_PALETTE = { m: 'ocean', f: 'rose' };   // paleta por defecto de cada perfil
+const P_SHADES = [200, 300, 400, 500, 600], S_SHADES = [300, 400, 500, 600];
+
+function applyPalette() {
+    const pal = PALETTES[profile?.palette] || PALETTES.ocean;
+    const st = document.documentElement.style;
+    P_SHADES.forEach((n, i) => st.setProperty(`--p-${n}`, pal.p[i]));
+    S_SHADES.forEach((n, i) => st.setProperty(`--s-${n}`, pal.s[i]));
+}
+const paletteHex = (key = 'p', i = 3) => '#' + (PALETTES[profile?.palette] || PALETTES.ocean)[key][i]
+    .split(' ').map(n => Number(n).toString(16).padStart(2, '0')).join('');
+
+// ============================= //
+// Datos (rutinas, frases, perfil) //
+// ============================= //
+// Se cargan de localStorage; editor.js los guarda y sincroniza con Drive.
+// Hasta dos rutinas: "r1" (siempre existe) y "r2" (opcional).
 const DATA_KEY = 'iron_data_v1';
-let routines = structuredClone(defaultRoutines);
+const ROUTINE_IDS = ['r1', 'r2'];
+const newRoutine = gender => structuredClone(ROUTINE_TEMPLATES[gender] || ROUTINE_TEMPLATES.m);
+
+// Convierte datos de la versión con dos perfiles (Él / Ella): "Él" pasa a ser la rutina 1
+// con perfil Hombre, y lo de "Ella" se elimina. Sirve para lo local y para lo que llega de Drive.
+function migrateData(d) {
+    if (!d || !d.routines || !d.routines.him) return d;
+    const { tagline, ...him } = d.routines.him;   // eslint-disable-line no-unused-vars
+    d.routines = { r1: { name: ROUTINE_TEMPLATES.m.name, ...him } };
+    d.profile = d.profile || { gender: 'm', palette: GENDER_PALETTE.m };
+    if (d.state) d.state = { r1: d.state.him || {} };
+    if (d.celebrated) d.celebrated = { r1: d.celebrated.him || null };
+    return d;
+}
+
+let routines = { r1: newRoutine('m') };
 let quotes = structuredClone(defaultQuotes);
+let profile = null;            // { gender: 'm' | 'f', palette } — null hasta elegirlo la primera vez
 let dataUpdatedAt = 0;
 try {
-    const saved = JSON.parse(localStorage.getItem(DATA_KEY));
-    if (saved) { routines = saved.routines || routines; quotes = saved.quotes || quotes; dataUpdatedAt = saved.updatedAt || 0; }
+    const saved = migrateData(JSON.parse(localStorage.getItem(DATA_KEY)));
+    if (saved) {
+        routines = saved.routines?.r1 ? saved.routines : routines;
+        quotes = saved.quotes || quotes;
+        profile = saved.profile || null;
+        localStorage.setItem(DATA_KEY, JSON.stringify({ routines, quotes, profile, updatedAt: saved.updatedAt || 0 }));
+        dataUpdatedAt = saved.updatedAt || 0;
+    }
 } catch (e) { /* datos corruptos: se usan los de fábrica */ }
 
-let currentUser = localStorage.getItem('iron_active_user') || 'him';
+// Casillas y celebración de la versión vieja: las de "Él" pasan a la rutina 1, las de "Ella" se borran
+(function migrateLocalState() {
+    const move = (from, to) => {
+        const v = localStorage.getItem(from);
+        if (v !== null && localStorage.getItem(to) === null) localStorage.setItem(to, v);
+        localStorage.removeItem(from);
+    };
+    move('iron_routine_state_him', 'iron_routine_state_r1');
+    move('iron_week_celebrated_him', 'iron_week_celebrated_r1');
+    ['iron_routine_state_her', 'iron_week_celebrated_her', 'iron_active_user'].forEach(k => localStorage.removeItem(k));
+})();
+
+let currentRoutine = localStorage.getItem('iron_active_routine');
+if (!routines[currentRoutine]) currentRoutine = 'r1';
 let currentTab = 0;
 let checkedState = {};
+applyPalette();
 
 // ============================= //
 // Estado guardado                //
 // ============================= //
 function loadUserState() {
-    const saved = localStorage.getItem(`iron_routine_state_${currentUser}`);
+    const saved = localStorage.getItem(`iron_routine_state_${currentRoutine}`);
     checkedState = saved ? JSON.parse(saved) : {};
 }
 
 function saveUserState() {
-    localStorage.setItem(`iron_routine_state_${currentUser}`, JSON.stringify(checkedState));
+    localStorage.setItem(`iron_routine_state_${currentRoutine}`, JSON.stringify(checkedState));
 }
 
 // ============================= //
@@ -508,9 +569,10 @@ function toggleSidebar() {
     sidebar.setAttribute('aria-hidden', String(isOpen));
 }
 
-function switchUserRoutine(user) {
-    currentUser = user;
-    localStorage.setItem('iron_active_user', currentUser);
+function switchRoutine(id) {
+    if (!routines[id]) return;
+    currentRoutine = id;
+    localStorage.setItem('iron_active_routine', currentRoutine);
     currentTab = 0;
     loadUserState();
     updateSidebarUI();
@@ -520,13 +582,48 @@ function switchUserRoutine(user) {
     toggleSidebar();
 }
 
+// Menú lateral: perfil, paleta y la lista de rutinas (máximo 2)
 function updateSidebarUI() {
-    document.querySelectorAll('.routine-btn').forEach(btn => {
-        const on = btn.dataset.user === currentUser;
-        btn.classList.toggle('is-active', on);
-        btn.setAttribute('aria-current', on ? 'true' : 'false');
+    const gender = profile?.gender || 'm', palette = profile?.palette || GENDER_PALETTE[gender];
+    document.querySelectorAll('[data-gender]').forEach(b => {
+        const on = b.dataset.gender === gender;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', String(on));
     });
-    document.getElementById('routine-tagline').innerHTML = routines[currentUser].tagline;
+
+    const pp = document.getElementById('palette-picker');
+    if (pp) pp.innerHTML = Object.entries(PALETTES).map(([k, pal]) => `
+        <button type="button" onclick="setPalette('${k}')" aria-pressed="${k === palette}"
+                class="palette-btn${k === palette ? ' is-active' : ''}">
+            <span class="swatch" style="--a: rgb(${pal.p[3]}); --b: rgb(${pal.s[2]})"></span>${pal.name}
+        </button>`).join('');
+
+    const ids = ROUTINE_IDS.filter(id => routines[id]);
+    const list = document.getElementById('routine-list');
+    if (list) list.innerHTML = ids.map(id => {
+        const r = routines[id], on = id === currentRoutine;
+        const n = r.data.reduce((a, d) => a + d.exercises.length, 0);
+        return `
+            <div class="routine-row">
+                <button type="button" onclick="switchRoutine('${id}')" aria-current="${on}" class="routine-btn${on ? ' is-active' : ''}">
+                    <span class="flex items-center gap-3 min-w-0">
+                        <i class="fa-solid fa-dumbbell text-blue-500"></i>
+                        <span class="block min-w-0">
+                            <span class="block text-sm font-semibold text-gray-200 truncate">${escapeHTML(r.name)}</span>
+                            <span class="block text-[10px] text-gray-400">${r.data.length} días · ${n} ejercicios</span>
+                        </span>
+                    </span>
+                    <i class="fa-solid fa-chevron-right chev"></i>
+                </button>
+                <button type="button" onclick="editRoutine('${id}')" class="routine-edit" aria-label="Editar rutina ${escapeHTML(r.name)}"><i class="fa-solid fa-pen"></i></button>
+            </div>`;
+    }).join('') + (ids.length < ROUTINE_IDS.length
+        ? `<button type="button" onclick="addRoutine()" class="routine-add"><i class="fa-solid fa-plus"></i> Crear segunda rutina</button>` : '');
+    const count = document.getElementById('routine-count');
+    if (count) count.textContent = `${ids.length}/${ROUTINE_IDS.length}`;
+
+    document.getElementById('routine-tagline').innerHTML =
+        `<i class="fa-solid fa-compass"></i> ${escapeHTML(routines[currentRoutine].name)} • Fuerza &amp; Disciplina`;
 }
 
 // ============================= //
@@ -540,7 +637,7 @@ function dayProgress(day) {
 
 function renderTabsNavigation() {
     const container = document.getElementById('tabs-container');
-    const days = routines[currentUser].data;
+    const days = routines[currentRoutine].data;
 
     container.innerHTML = days.map((d, i) => {
         const on = i === currentTab;
@@ -574,7 +671,7 @@ function switchTab(index) {
 
 // Actualiza contadores de pestañas + anillo del día activo (sin volver a dibujar nada)
 function updateDayMeters(celebrate = false) {
-    const days = routines[currentUser].data;
+    const days = routines[currentRoutine].data;
 
     document.querySelectorAll('#tabs-container .tab-btn').forEach((btn, i) => {
         if (!days[i]) return;
@@ -608,7 +705,7 @@ function updateDayMeters(celebrate = false) {
 // ============================= //
 function renderTab(index) {
     const container = document.getElementById('workout-container');
-    const data = routines[currentUser].data[index];
+    const data = routines[currentRoutine].data[index];
 
     let html = `
         <div class="day-header">
@@ -689,7 +786,7 @@ function tweenNumber(el, to, suffix = '') {
 }
 
 function updateProgress(fromToggle = false) {
-    const routineData = routines[currentUser].data;
+    const routineData = routines[currentRoutine].data;
     const bonusProgressLabel = document.getElementById('bonus-progress-container');
     const bonusProgressBar = document.getElementById('bonus-bar-container');
 
@@ -734,12 +831,12 @@ function updateProgress(fromToggle = false) {
 }
 
 function checkWeekCompletion() {
-    const requiredDays = routines[currentUser].data.filter(d => !d.isBonus);
+    const requiredDays = routines[currentRoutine].data.filter(d => !d.isBonus);
     const allRequiredDone = requiredDays.every(day =>
         day.exercises.every(ex => checkedState[ex.id])
     );
 
-    const celebKey = `iron_week_celebrated_${currentUser}`;
+    const celebKey = `iron_week_celebrated_${currentRoutine}`;
     const alreadyCelebrated = localStorage.getItem(celebKey) === 'true';
 
     if (allRequiredDone && !alreadyCelebrated) {
@@ -768,7 +865,7 @@ function launchConfetti() {
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const colors = ['#3B82F6', '#60A5FA', '#10B981', '#34D399', '#F3F4F6'];
+    const colors = [paletteHex('p', 3), paletteHex('p', 2), paletteHex('s', 2), paletteHex('s', 1), '#F3F4F6'];
     const pieces = Array.from({ length: 120 }, () => ({
         x: w / 2 + (Math.random() - 0.5) * 90,
         y: h * 0.45,
@@ -818,11 +915,8 @@ function launchConfetti() {
 
 function showVictoryModal() {
     const modalText = document.getElementById('victory-text');
-    if (currentUser === 'him') {
-        modalText.innerText = "Como el caballero que baja del tren al final de una larga travesía, dejas el peso en el andén. Completaste Push, Pull, Legs y Torso: el trabajo duro ya está hecho.";
-    } else {
-        modalText.innerText = "¡Excelente disciplina! Completaste tus 4 días de entrenamiento enfocados en Pierna, Glúteos y Espalda. ¡Sigue así!";
-    }
+    const r = routines[currentRoutine], days = r.data.filter(d => !d.isBonus).length;
+    modalText.innerText = `Como el caballero que baja del tren al final de una larga travesía, dejas el peso en el andén. Completaste los ${days} días de «${r.name}»: el trabajo duro ya está hecho.`;
 
     document.getElementById('victory-modal').classList.remove('hidden');
     document.body.classList.add('victory-active');
@@ -842,8 +936,8 @@ function closeVictoryModal() {
 function resetRoutine() {
     if (confirm("¿Quieres limpiar todas las casillas guardadas para esta rutina?")) {
         checkedState = {};
-        localStorage.removeItem(`iron_routine_state_${currentUser}`);
-        localStorage.removeItem(`iron_week_celebrated_${currentUser}`);
+        localStorage.removeItem(`iron_routine_state_${currentRoutine}`);
+        localStorage.removeItem(`iron_week_celebrated_${currentRoutine}`);
         renderTab(currentTab);
         updateProgress();
     }

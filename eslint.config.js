@@ -7,13 +7,15 @@ import globals from 'globals';
 // de nivel superior "exporta" cada script a los que vienen después.
 const fromScript = [
     'DATA_KEY', 'QUOTE_CATEGORY_META', 'activeQuoteCategory', 'buildQuoteCategories',
-    'checkedState', 'currentQuote', 'currentTab', 'currentUser', 'dataUpdatedAt',
+    'checkedState', 'currentQuote', 'currentTab', 'currentRoutine', 'dataUpdatedAt',
+    'GENDER_PALETTE', 'PALETTES', 'ROUTINE_IDS', 'ROUTINE_TEMPLATES', 'applyPalette',
+    'migrateData', 'newRoutine', 'profile', 'toggleSidebar',
     'escapeHTML', 'getQuotesByCategory', 'loadUserState', 'quoteBags', 'quoteCategories',
     'quotes', 'renderQuote', 'renderTab', 'renderTabsNavigation', 'resetRoutine',
     'routines', 'saveUserState', 'splitAuthor', 'switchTab', 'syncQuoteCategoryUI',
     'updateProgress', 'updateSidebarUI',
 ];
-const fromEditor = ['applySnap', 'persistAll', 'snap'];
+const fromEditor = ['applySnap', 'dropRoutineExtras', 'persistAll', 'snap'];
 const shared = names => Object.fromEntries(names.map(n => [n, 'writable']));
 
 export default [
